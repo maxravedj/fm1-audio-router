@@ -38,7 +38,9 @@ int main(void)
             /* If disconnect is noticed before scratch becomes available,
              * keep metadata intact and retry without leaving the view. */
             btr_host_connected=0;tick();assert(!gateway_aac_active && !gateway_has_spectrum());
-            tick();assert(!gateway_has_spectrum() && usb_input_meter_enabled);
+            tick();assert(!gateway_has_spectrum());
+            assert((gateway_monitor==PLAT_MONITOR_MASTER)==!!master_meter_enabled);
+            assert((gateway_monitor<=PLAT_MONITOR_BT)==!!usb_input_meter_enabled);
         }
         plat_work_free(decoder);plat_work_free(aac);btr_host_connected=0;tick();
         assert(!gateway_aac_active && gateway_has_spectrum() && usb_spectrum_enabled);

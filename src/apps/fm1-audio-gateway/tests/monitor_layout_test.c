@@ -40,20 +40,32 @@ static void selected_meter(void)
 static void fullpage_grid(void)
 {
     start(GATEWAY_MODE_METERS,PLAT_MONITOR_MASTER);
-    for(unsigned i=0;i<8;i++)gateway_meter[i]=(gateway_meter_t){.level=600};
+    gateway_meter[0]=(gateway_meter_t){.level=600};
+    gateway_meter[1]=(gateway_meter_t){.level=600};
+    gateway_rms_bars[0]=gateway_rms_bars[1]=600;
     gateway_draw_meter(1);
-    for(unsigned g=0;g<4;g++)for(unsigned ch=0;ch<2;ch++)for(unsigned s=0;s<32;s++){
-        unsigned x=26+g*54+ch*18,y=204-s*5;
-        uint16_t color=swap16(gateway_meter_color(((s+1)*600u+31u)/32u));
-        for(unsigned j=0;j<4;j++)for(unsigned i=0;i<16;i++)assert(fb[(y+j)*240+x+i]==color);
-        for(unsigned i=0;i<16;i++)assert(!fb[(y+4)*240+x+i]);
+    const unsigned left[]={22,37,59,81}, width[]={12,19,19,12};
+    for(unsigned b=0;b<4;b++){
+        unsigned peak=b==1 || b==2;
+        for(unsigned s=0;s<32;s++){
+            unsigned x=left[b], y=37+6*s;
+            uint16_t color=swap16(peak?gateway_meter_color((32-s)*600u/32u):RGB(32,148,55));
+            for(unsigned j=0;j<5;j++)for(unsigned i=0;i<width[b];i++)assert(fb[(y+j)*240+x+i]==color);
+            for(unsigned i=0;i<width[b];i++)assert(!fb[(y+5)*240+x+i]);
+            if(b<3)for(unsigned j=0;j<6;j++)for(unsigned i=0;i<3;i++)assert(!fb[(y+j)*240+x+width[b]+i]);
+        }
     }
-    memcpy(saved,fb,sizeof fb);unsigned writes=store_writes;
-    turn(EN_SELECT,-1);turn(EN_SELECT,1);app_loop();
+    memcpy(saved,fb,sizeof fb);
+    draw_text_box(0,220,18,&FONT_T,"-60",C_GRAY,2);
+    for(unsigned y=220;y<220+FONT_T.h;y++)assert(!memcmp(saved+y*240,fb+y*240,18*sizeof(uint16_t)));
+    draw_text_box(108,223,116,&FONT_T,"Source: MASTER",RGB(96,96,96),1);
+    for(unsigned y=223;y<239;y++)assert(!memcmp(saved+y*240+108,fb+y*240+108,116*sizeof(uint16_t)));
+    unsigned writes=store_writes;
+    turn(EN_SELECT,-1);assert(gateway_monitor==PLAT_MONITOR_OUT);
+    turn(EN_SELECT,1);app_loop();app_frame();
     assert(gateway_monitor==PLAT_MONITOR_MASTER && writes==store_writes);
-    for(unsigned g=0;g<4;g++)for(unsigned y=44;y<209;y++)
-        assert(!memcmp(saved+y*240+26+g*54,fb+y*240+26+g*54,34*sizeof(uint16_t)));
-    puts("PASS: all eight 16-pixel-wide Mode 1 bars have exactly 32 equal four-pixel segments and one-pixel gaps; SELECT is inactive and preserves bars/source");
+    assert(!gateway_meter[0].level && !gateway_meter[1].level && !gateway_rms_bars[0] && !gateway_rms_bars[1]);
+    puts("PASS: symmetric stereo peak/RMS widths, uniform row heights and gaps, full -60 label, centered source and reset");
 }
 static void spectrum_sources(void)
 {

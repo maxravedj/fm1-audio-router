@@ -15,9 +15,9 @@ static uint32_t hash_area(unsigned x,unsigned y,unsigned w,unsigned h)
 static void settings(void)
 {
     gateway_settings_t s;now_ms=100;app_init();app_ui_init();app_loop();
-    tap(B_EDIT);turn(EN_SELECT,1);tap(B_SEL);tap(B_SEL); /* SBC off, AAC only */
+    tap(B_EDIT);turn(EN_SELECT,1);tap(B_SEL);tap(B_SEL);tap(B_OCTUP); /* SBC off, AAC only */
     assert(gateway_codec_draft==2 && gateway_codec_preference==3 && btr_codec_mask==3);
-    store_fail=1;tap(B_SAVE);assert(gateway_save_notice==2 && btr_codec_mask==3 && gateway_codec_dialog);
+    store_fail=1;tap(B_SAVE);assert(gateway_save_notice==2 && btr_codec_mask==3 && !gateway_codec_dialog);
     store_fail=0;tap(B_SAVE);assert(gateway_save_notice==1 && btr_codec_mask==2 && !gateway_codec_dialog);
     assert(plat_store_load(OBJ_SETTINGS,&s,sizeof s)==sizeof s && s.version==GATEWAY_SETTINGS_VERSION && s.bt_reserved[0]==2);
     app_init();app_ui_init();assert(gateway_codec_preference==2);
@@ -56,19 +56,17 @@ static void capture_sources(void)
     at=usb_wave_count;usb_input_meter_samples(usb,1);plat_audio_monitor_bt_sample(1280000,-1536000);master_meter_samples(master_pcm,1);
     assert(usb_wave_count==at); /* no hidden waveform work for any source */
     app_loop();now_ms+=48;app_frame();
-    assert(gateway_meter[0].level && gateway_meter[2].level && gateway_meter[4].level);
-    uint32_t usb_hash=hash_area(26,44,34,165),bt_hash=hash_area(80,44,34,165),master_hash=hash_area(188,44,34,165);
-    assert(usb_hash && bt_hash && master_hash);
+    assert(gateway_meter[0].level==gateway_meter_level(768000) && gateway_rms_level);
+    uint32_t master_hash=hash_area(23,25,70,192);
     uint32_t header=hash_area(0,0,240,22);gateway_draw_meter(1);assert(header==hash_area(0,0,240,22));
     tap(B_PLAY);app_loop();app_frame();
-    assert(usb_hash==hash_area(26,44,34,165) && bt_hash==hash_area(80,44,34,165));
-    assert(master_hash==hash_area(188,44,34,165)); /* muted meters gray only on Mixer */
-    turn(EN_SELECT,-1);assert(gateway_monitor==PLAT_MONITOR_MASTER);
-    app_loop();app_frame(); /* SELECT is inactive on meters. */
+    assert(master_hash==hash_area(23,25,70,192)); /* muted meters gray only on Mixer */
+    turn(EN_SELECT,-1);assert(gateway_monitor==PLAT_MONITOR_OUT);
+    app_loop();app_frame();assert(!gateway_meter[0].level && !gateway_rms_level);
     tap(B_EDIT);at=usb_wave_count;
     usb_input_meter_samples(usb,1);plat_audio_monitor_bt_sample(1280000,-1536000);master_meter_samples(master_pcm,1);
     plat_bt_input_peaks(peak);assert(!peak[0] && !peak[1] && at==usb_wave_count);
-    puts("PASS: isolated USB/BT/MASTER stereo capture, clipping, reconnect reset, monitor persistence, three visible meters, mute color, CPU/badge preservation and zero hidden capture");
+    puts("PASS: isolated USB/BT/MASTER capture, clipping, reconnect reset, source persistence, selected-source meter and RMS, mute color, status bar and hidden capture gates");
 }
 static void mix_taps(void)
 {
@@ -84,7 +82,9 @@ static void mix_taps(void)
         if(!source)memcpy(reference,out,sizeof out);else assert(!memcmp(reference,out,sizeof out));
         int expected=(int)(3048000LL*APP_MASTER_FX_GAIN(master)/4096);
         assert(abs(out[2*FX_DELAY]-expected)<100 && abs(out[2*FX_DELAY+1]+expected/2)<100);
-        plat_bt_input_peaks(peaks);assert(abs((int)peaks[0]-2048000)<100 && abs((int)peaks[1]-1024000)<100);
+        plat_bt_input_peaks(peaks);
+        if(source==PLAT_MONITOR_MASTER)assert(!peaks[0] && !peaks[1]);
+        else assert(abs((int)peaks[0]-2048000)<100 && abs((int)peaks[1]-1024000)<100);
         assert(usb_wave_filled==APP_BLOCK); /* exactly one selected producer */
         int16_t last[4];assert(usb_wave_read(usb_wave_count-1,0,last));
         int sample=source==0?1000000:source==1?2048000:expected;

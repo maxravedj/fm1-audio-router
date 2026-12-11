@@ -65,7 +65,7 @@ With USB connected, press **REC** to enter or leave MIDI mode. Encoders send abs
 
 ### Visualizers
 Press **HOME** to open visualizers screen and cycle through different visualizers.
- - Meters: no controls
+ - Meters: **SELECT** chooses a source for the stereo meter, peak and RMS readings
  - Waveforms: **SELECT** knob scrolls through audio sources to visualize, use **K1** to choose window size
  - Spectrum: **SELECT** for source, **K1** and **K2** for minimum and maximum displayed dB, **K3** controls decay rate
  - Vectorscope: **SELECT** for source; mono is vertical and out-of-phase stereo spreads horizontally. Change Vectorscope color in Settings.

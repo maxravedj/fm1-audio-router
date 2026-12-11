@@ -45,7 +45,7 @@ int main(void)
      * next media packet from the same RX drain, without waiting for UI. */
     assert(gateway_display_block);app_bt_aac_prepare();
     assert(!gateway_display_block && plat_work_available()==total);
-    app_loop();assert(gateway_aac_active && gateway_has_meters());
+    app_loop();assert(gateway_aac_active && gateway_screen==GATEWAY_MAIN && gateway_wide_meters());
     assert(!gateway_has_spectrum() && !gateway_has_wave() && plat_work_available()==total);
     assert(!usb_wave_history && !usb_spectrum_ring && gateway_mode==GATEWAY_MODE_SPECTRUM);
     void *aac=plat_work_alloc(64000);assert(aac);

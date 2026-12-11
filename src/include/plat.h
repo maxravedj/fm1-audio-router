@@ -1088,6 +1088,10 @@ enum { PLAT_MONITOR_USB, PLAT_MONITOR_BT, PLAT_MONITOR_MASTER, PLAT_MONITOR_OUT 
 /* Audio thread: final USB-send PCM; NULL advances OUT graphs with silence. */
 void plat_audio_monitor_out_samples(const int32_t *lr,uint32_t n);
 void plat_audio_monitor_source(int source);
+/* APP_MONITOR_RMS: main-thread enable/reset and per-channel mean square
+ * relative to full scale. Missing frames up to minimum_frames count as silence. */
+void plat_audio_monitor_rms_enable(int enabled);
+void plat_audio_monitor_mean_square(float lr[2], uint32_t minimum_frames);
 void plat_bt_input_peaks(uint32_t lr[2]);
 void plat_audio_monitor_bt_sample(int32_t l,int32_t r);
 void plat_audio_monitor_reset(int source);

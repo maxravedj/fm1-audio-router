@@ -65,10 +65,6 @@ static int gateway_has_wave(void)
 {
     return gateway_screen == GATEWAY_MAIN && gateway_mode == GATEWAY_MODE_FULL && gateway_display_kind == 1;
 }
-static int gateway_has_meters(void)
-{
-    return gateway_screen == GATEWAY_MAIN || gateway_screen==GATEWAY_MIXER;
-}
 static int gateway_wide_meters(void){return gateway_aac_active || gateway_mode==GATEWAY_MODE_METERS || (gateway_ldac_active && !gateway_display_kind);}
 static int gateway_has_spectrum(void)
 {
@@ -80,10 +76,10 @@ static int gateway_has_vectorscope(void)
 }
 static uint32_t gateway_buttons, gateway_cpu_ms, gateway_cpu_drawn;
 static char gateway_message[2][24];
-static gateway_meter_t gateway_meter[8]; /* USB/selected, MASTER, BT, OUT stereo pairs */
+static gateway_meter_t gateway_meter[8]; /* Home uses the first pair. Mixer uses all four. */
 static uint8_t gateway_meter_layout_wide,gateway_visible_wide;
-static uint32_t gateway_meter_drawn[8];
-static uint32_t gateway_peak_drawn[4];
+static uint16_t gateway_meter_drawn[4], gateway_peak_drawn[2];
+static uint16_t gateway_rms_level, gateway_rms_bars[2];
 static uint8_t gateway_meter_chrome_redraw;
 static uint32_t gateway_meter_ms, gateway_wave_ms, gateway_wave_head, gateway_wave_seen_ms;
 #define GATEWAY_WAVE_W 228u
@@ -94,6 +90,10 @@ static uint8_t gateway_wave_auto_seen;
 static uint32_t gateway_wave_scale=32768u,gateway_wave_multiplier=1120u;
 #define GATEWAY_WAVE_INTERVAL 16u /* restore the previous ~60 FPS refresh */
 #define GATEWAY_METER_INTERVAL 48u
+#define GATEWAY_RMS_WINDOW 300u
+/* Include the partial oldest interval when 300 ms falls between updates. */
+static struct { float lr[2]; uint32_t ms; } gateway_rms_history[1u+GATEWAY_RMS_WINDOW/GATEWAY_METER_INTERVAL];
+static unsigned gateway_rms_next;
 typedef struct {
     uint8_t plot[2][GATEWAY_WAVE_W][2], drawn[2][GATEWAY_WAVE_W][2];
     uint8_t valid[2];
@@ -311,7 +311,7 @@ static void gateway_update_view(int preserve_meters)
 #ifdef APP_UI_PROFILE
     plat_profile_stop(); /* never mix view/source lifetimes in one measurement */
 #endif
-    uint32_t i, now = plat_ms();
+    uint32_t now = plat_ms();
     int was_wide=gateway_meter_layout_wide;
     gateway_acquire_display();
     /* A graph that still cannot allocate already shows full meters. Failed
@@ -322,31 +322,25 @@ static void gateway_update_view(int preserve_meters)
     }
     gateway_fx_view();gateway_mixer_redraw=1;
     gateway_mixer_observe(gateway_screen==GATEWAY_MIXER);
-    gateway_out_observe(gateway_screen!=GATEWAY_MIXER && gateway_has_meters() && (gateway_wide_meters() || gateway_monitor==PLAT_MONITOR_OUT));
+    int home=gateway_screen==GATEWAY_MAIN;
+    gateway_out_observe(home && gateway_monitor==PLAT_MONITOR_OUT);
     plat_audio_monitor_source(gateway_monitor);
-    plat_usb_input_observe(gateway_has_meters() && gateway_screen!=GATEWAY_MIXER, gateway_has_wave());
-    plat_master_meter_enable(gateway_has_meters());
+    plat_usb_input_observe(home && gateway_monitor<=PLAT_MONITOR_BT, gateway_has_wave());
+    plat_master_meter_enable(gateway_screen==GATEWAY_MIXER || (home && gateway_monitor==PLAT_MONITOR_MASTER));
     plat_usb_spectrum_enable(gateway_has_spectrum() || gateway_has_vectorscope());
     gateway_spectrum_reset(now);
     gateway_bt_badge_redraw = 1;
     gateway_bar_key=~0u;
     int wide=gateway_wide_meters();
+    plat_audio_monitor_rms_enable(home && wide);
+    gateway_rms_level=gateway_rms_bars[0]=gateway_rms_bars[1]=0;
+    memset(gateway_rms_history,0,sizeof gateway_rms_history);
     if(!preserve_meters)gateway_page_clear=1;
     gateway_page_redraw = gateway_redraw = gateway_meter_chrome_redraw = 1;
     if (gateway_has_wave()) gateway_plot_valid[0] = gateway_plot_valid[1] = 0;
     if(!preserve_meters){
-        for (i = 0; i < 8u; i++) gateway_meter[i] = (gateway_meter_t){0};
+        memset(gateway_meter,0,sizeof gateway_meter);
         gateway_meter_ms=now;
-    }else if(was_wide!=wide && gateway_screen==GATEWAY_MAIN){
-        /* Scratch availability can change the visible layout, but not the
-         * monitored signal. Carry its ballistics to the matching stereo pair
-         * instead of clearing a held quiet peak or showing another source. */
-        unsigned pair=gateway_monitor==PLAT_MONITOR_BT?4:gateway_monitor==PLAT_MONITOR_MASTER?2:
-            gateway_monitor==PLAT_MONITOR_OUT?6:0;
-        unsigned from=was_wide?pair:0,to=wide?pair:0;
-        gateway_meter_t left=gateway_meter[from],right=gateway_meter[from+1];
-        for(i=0;i<8u;i++)gateway_meter[i]=(gateway_meter_t){0};
-        gateway_meter[to]=left;gateway_meter[to+1]=right;
     }
     gateway_meter_layout_wide=(uint8_t)wide;
     gateway_wave_ms = now - GATEWAY_WAVE_INTERVAL;
@@ -388,6 +382,7 @@ void app_panic(void)
 #endif
     /* Main-thread updater hook: silent app output alone does not mute USB playback. */
     gateway_ui_ready = 0;
+    plat_audio_monitor_rms_enable(0);
     gateway_out_observe(0);gateway_mixer_observe(0);
     gateway_release_display();
     plat_usb_input_observe(0, 0);
@@ -768,16 +763,13 @@ void app_input_only(void)
                 if(value>limit)value=limit;
                 if(value!=*draft){*draft=(uint8_t)value;gateway_save_notice=0;gateway_page_redraw=1;gateway_lights();}
             }
-        } else if (i == EN_SELECT && delta && gateway_screen==GATEWAY_MAIN && !gateway_wide_meters()) {
+        } else if (i == EN_SELECT && delta && gateway_screen==GATEWAY_MAIN) {
             /* Reduce first so even INT_MIN/MAX turns wrap without overflow. */
             unsigned index=0;while(gateway_source_order[index]!=gateway_monitor)index++;
             int value=gateway_source_order[((int)index+delta%4+4)%4];
             if(value!=gateway_monitor){
                 gateway_monitor=(uint8_t)value;
-                if(gateway_wide_meters()){
-                    plat_audio_monitor_source(gateway_monitor);
-                    gateway_meter_chrome_redraw=1;
-                }else gateway_view_changed();
+                gateway_view_changed();
                 gateway_settings_changed();
             }
         } else if (i == EN_K1 && delta && gateway_has_wave()) {
@@ -1034,49 +1026,128 @@ static void gateway_peak_label(char label[8], uint32_t held)
     label[n] = 0;
 }
 
- #include "mixer_ui.h"
+#include "mixer_ui.h"
+
+static void gateway_meter_source(int y, int center_width)
+{
+    char text[24];
+    unsigned n=sizeof "Source: "-1;
+    memcpy(text,"Source: ",n);
+    const char *name=gateway_sources[gateway_monitor];
+    do { text[n++]=*name; } while(*name++);
+    cv_text(center_width?(center_width-text_w(&FONT_T,text))/2:6,y,&FONT_T,text,RGB(96,96,96));
+}
+
+static __attribute__((noinline)) void gateway_draw_meter_detail(int force, uint32_t peak)
+{
+    enum { BAR_Y=30, BAR_H=198, VALUE_X=108, VALUE_W=116, RMS_COLOR=RGB(32,148,55) };
+    if(force){
+        static const char *const ticks[]={"0","-12","-24","-36","-48","-60"};
+        cv_begin(VALUE_W,16,C_BLACK);
+        gateway_meter_source(0,VALUE_W);
+        cv_blit(VALUE_X,223);
+        cv_begin(18,212,C_BLACK);
+        for(unsigned i=0;i<6;i++)cv_text(18-text_w(&FONT_T,ticks[i]),8+38*i,&FONT_T,ticks[i],C_GRAY);
+        cv_blit(0,22);
+    }
+    static const uint8_t x[]={37,59,22,81}; /* peak L/R, then RMS L/R, with three-pixel gaps */
+    for(unsigned bar=0;bar<4;bar++){
+        unsigned rms=bar>=2, width=rms?12:19;
+        const gateway_meter_t *m=&gateway_meter[bar&1];
+        uint32_t level=rms?gateway_rms_bars[bar&1]:m->level;
+        unsigned clip=!rms && m->clip_ms, held=!rms && m->held ? 197u-m->held*190u/600u : 0;
+        uint32_t segments=level*32u/600u, key=segments | held<<6 | clip<<14;
+        if(!force && key==gateway_meter_drawn[bar])continue;
+        cv_begin(width,BAR_H,C_BLACK);
+        if(clip)cv_rect(0,0,width,3,RGB(255,48,48));
+        uint16_t empty=rms?RGB(20,20,20):RGB(21,26,26);
+        for(unsigned i=0;i<32u;i++){
+            uint16_t color=i>=segments?empty:rms?RMS_COLOR:gateway_meter_color((i+1u)*600u/32u);
+            cv_rect(0,193-6*i,width,5,color);
+        }
+        if(held)cv_rect(0,held,width,1,C_WHITE);
+        cv_blit(x[bar],BAR_Y);
+        gateway_meter_drawn[bar]=key;
+    }
+    for(unsigned i=0;i<2;i++){
+        unsigned y=63+70*i;
+        uint32_t level=i?gateway_rms_level:peak;
+        if(force)draw_text_box(VALUE_X,y,VALUE_W,&FONT_T,i?"RMS dBFS":"PEAK dBFS",i?RMS_COLOR:C_GRAY,1);
+        if(force || level!=gateway_peak_drawn[i]){
+            char text[8];gateway_peak_label(text,level);
+            draw_text_box(VALUE_X,y+16,VALUE_W,&FONT_L,text,C_WHITE,1);
+            gateway_peak_drawn[i]=level;
+        }
+    }
+}
+
+static uint32_t gateway_rms_db(float power)
+{
+    return (uint32_t)fm_clampf(1500.5f+10.0f*gateway_power_db(power),0.0f,1500.0f);
+}
+
+static void gateway_rms_step(uint32_t dt)
+{
+    unsigned index=gateway_rms_next, count=sizeof gateway_rms_history/sizeof gateway_rms_history[0];
+    /* All monitor taps run at 44.1 kHz. A stopped stream contributes silence. */
+    plat_audio_monitor_mean_square(gateway_rms_history[index].lr,dt*441u/10u);
+    gateway_rms_history[index].ms=dt;
+    gateway_rms_next=index+1==count?0:index+1;
+
+    float left=0, right=0;
+    unsigned remaining=GATEWAY_RMS_WINDOW;
+    while(remaining && gateway_rms_history[index].ms){
+        unsigned ms=gateway_rms_history[index].ms;
+        if(ms>remaining)ms=remaining;
+        left+=gateway_rms_history[index].lr[0]*(float)ms;
+        right+=gateway_rms_history[index].lr[1]*(float)ms;
+        remaining-=ms;
+        index=index?index-1:count-1;
+    }
+    gateway_rms_level=gateway_rms_db((left+right)*(0.5f/GATEWAY_RMS_WINDOW));
+    uint32_t l=gateway_rms_db(left/GATEWAY_RMS_WINDOW), r=gateway_rms_db(right/GATEWAY_RMS_WINDOW);
+    gateway_rms_bars[0]=l>GATEWAY_PEAK_OFFSET?l-GATEWAY_PEAK_OFFSET:0;
+    gateway_rms_bars[1]=r>GATEWAY_PEAK_OFFSET?r-GATEWAY_PEAK_OFFSET:0;
+}
 
 static void gateway_draw_meter(int force)
 {
-    if(!gateway_wide_meters()){
-        const uint32_t peak=gateway_meter[0].peak>gateway_meter[1].peak?gateway_meter[0].peak:gateway_meter[1].peak;
-        int muted=0; /* Mute/solo gray styling belongs only to Mixer. */
-        uint32_t keys[2];
-        for(unsigned ch=0;ch<2;ch++)keys[ch]=gateway_meter[ch].level/20u|gateway_meter[ch].held<<6|
-            (gateway_meter[ch].clip_ms!=0)<<16|(uint32_t)muted<<17;
-        uint32_t peak_key=peak|(uint32_t)muted<<16;
-        if(!force && keys[0]==gateway_meter_drawn[0] && keys[1]==gateway_meter_drawn[1]){
-            if(peak_key==gateway_peak_drawn[0])return;
-            /* Below the bar floor only the number changes. Keep this a tiny
-             * transfer rather than redrawing both bars and all metadata. */
-            char label[8];gateway_peak_label(label,peak);cv_begin(48,12,C_BLACK);
-            cv_text(42-text_w(&FONT_T,label),0,&FONT_T,label,muted?RGB(160,160,160):C_WHITE);
-            cv_blit(192,196);gateway_peak_drawn[0]=peak_key;return;
-        }
-        char label[8];gateway_peak_label(label,peak);
-        /* Metadata follows the selected view even while its scratch is busy. */
-        unsigned footer_offset=gateway_mode==GATEWAY_MODE_SPECTRUM?14:0;
-        for(unsigned band=0;band<44+footer_offset;band+=APP_CANVAS_PX/240u){
+    uint32_t peak=gateway_meter[0].peak>gateway_meter[1].peak?gateway_meter[0].peak:gateway_meter[1].peak;
+    if(gateway_wide_meters()){
+        gateway_draw_meter_detail(force,peak);
+        return;
+    }
+    uint32_t keys[2];
+    for(unsigned ch=0;ch<2;ch++)keys[ch]=gateway_meter[ch].level/20u|gateway_meter[ch].held<<6|
+        (gateway_meter[ch].clip_ms!=0)<<5;
+    if(!force && keys[0]==gateway_meter_drawn[0] && keys[1]==gateway_meter_drawn[1]){
+        if(peak==gateway_peak_drawn[0])return;
+        /* Below the bar floor only the number changes. Keep this a tiny
+         * transfer rather than redrawing both bars and all metadata. */
+        char label[8];gateway_peak_label(label,peak);cv_begin(48,12,C_BLACK);
+        cv_text(42-text_w(&FONT_T,label),0,&FONT_T,label,C_WHITE);
+        cv_blit(192,196);gateway_peak_drawn[0]=peak;return;
+    }
+    char label[8];gateway_peak_label(label,peak);
+    /* Metadata follows the selected view even while its scratch is busy. */
+    unsigned footer_offset=gateway_mode==GATEWAY_MODE_SPECTRUM?14:0;
+    for(unsigned band=0;band<44+footer_offset;band+=APP_CANVAS_PX/240u){
         unsigned h=44+footer_offset-band;if(h>APP_CANVAS_PX/240u)h=APP_CANVAS_PX/240u;
         cv_begin(240,h,C_BLACK);cv_oy=-(int)band;
-        if(gateway_mode==GATEWAY_MODE_FULL || gateway_mode==GATEWAY_MODE_SPECTRUM || gateway_mode==GATEWAY_MODE_VECTORSCOPE){
-            char source[40];unsigned n=0;const char *prefix="Source: ",*name=gateway_sources[gateway_monitor];
-            while(*prefix)source[n++]=*prefix++;while(*name)source[n++]=*name++;source[n]=0;
-            cv_text(6,footer_offset,&FONT_T,source,RGB(96,96,96));
-            char spectrum_window[40],maximum[40];
-            const char *window=gateway_mode==GATEWAY_MODE_VECTORSCOPE?"":gateway_time_labels[gateway_zoom];
-            if(gateway_mode==GATEWAY_MODE_SPECTRUM){
-                gateway_fx_format(spectrum_window,"MIN ",-(int)gateway_spectrum_min,0," MAX ");
-                gateway_fx_format(maximum,"",-(int)gateway_spectrum_max,0," ");
-                unsigned i=0,j=0;while(spectrum_window[i])i++;
-                while(maximum[j])spectrum_window[i++]=maximum[j++];
-                const char *rate=gateway_spectrum_rate_names[gateway_spectrum_rate];
-                while(*rate)spectrum_window[i++]=*rate++;spectrum_window[i]=0;
-                window=spectrum_window;
-            }
-            cv_text((240-text_w(&FONT_T,window))/2,0,&FONT_T,window,RGB(96,96,96));
-            cv_text(234-text_w(&FONT_T,label),footer_offset,&FONT_T,label,muted?RGB(160,160,160):C_WHITE);
-        }else cv_text((240-text_w(&FONT_T,label))/2,0,&FONT_T,label,muted?RGB(100,100,100):C_WHITE);
+        gateway_meter_source(footer_offset,0);
+        char spectrum_window[40],maximum[40];
+        const char *window=gateway_mode==GATEWAY_MODE_VECTORSCOPE?"":gateway_time_labels[gateway_zoom];
+        if(gateway_mode==GATEWAY_MODE_SPECTRUM){
+            gateway_fx_format(spectrum_window,"MIN ",-(int)gateway_spectrum_min,0," MAX ");
+            gateway_fx_format(maximum,"",-(int)gateway_spectrum_max,0," ");
+            unsigned i=0,j=0;while(spectrum_window[i])i++;
+            while(maximum[j])spectrum_window[i++]=maximum[j++];
+            const char *rate=gateway_spectrum_rate_names[gateway_spectrum_rate];
+            while(*rate)spectrum_window[i++]=*rate++;spectrum_window[i]=0;
+            window=spectrum_window;
+        }
+        cv_text((240-text_w(&FONT_T,window))/2,0,&FONT_T,window,RGB(96,96,96));
+        cv_text(234-text_w(&FONT_T,label),footer_offset,&FONT_T,label,C_WHITE);
         static const char *scale[]={"-60","-48","-36","-24","-12","-6","0"};
         static const uint16_t levels[]={0,120,240,360,480,540,600};
         for(unsigned i=0;i<7;i++)cv_text(15+levels[i]*209/600-text_w(&FONT_T,scale[i])/2,12+footer_offset,&FONT_T,scale[i],C_GRAY);
@@ -1085,62 +1156,14 @@ static void gateway_draw_meter(int force)
             for(unsigned s=0;s<30;s++){
                 unsigned level=(s+1)*20;
                 cv_rect(15+s*7,26+footer_offset+ch*10,6,7,m->level>=level?
-                    (muted?RGB(90,90,90):gateway_meter_color(level)):(muted?RGB(20,20,20):RGB(21,26,26)));
+                    gateway_meter_color(level):RGB(21,26,26));
             }
-            if(m->held)cv_rect(15+m->held*209/600,26+footer_offset+ch*10,1,7,muted?RGB(120,120,120):C_WHITE);
-            cv_rect(226,26+footer_offset+ch*10,3,7,muted?RGB(45,45,45):m->clip_ms?RGB(255,48,48):RGB(45,18,18));
+            if(m->held)cv_rect(15+m->held*209/600,26+footer_offset+ch*10,1,7,C_WHITE);
+            cv_rect(226,26+footer_offset+ch*10,3,7,m->clip_ms?RGB(255,48,48):RGB(45,18,18));
             gateway_meter_drawn[ch]=keys[ch];
         }
-        gateway_peak_drawn[0]=peak_key;
+        gateway_peak_drawn[0]=peak;
         cv_oy=0;cv_blit(0,196-footer_offset+band);
-        }
-        return;
-    }
-    static const char *ticks[]={"0","-6","-12","-24","-36","-48","-60"};
-    static const uint16_t wide_y[]={49,65,81,113,145,177,209};
-    if(force)for(unsigned band=24;band<240;band+=APP_CANVAS_PX/240u){
-        unsigned h=240-band;if(h>APP_CANVAS_PX/240u)h=APP_CANVAS_PX/240u;
-        cv_begin(240,h,C_BLACK);
-        for(unsigned t=0;t<7;t++){
-            int y=wide_y[t]-6;
-            cv_text(18-text_w(&FONT_T,ticks[t]),y-(int)band,&FONT_T,ticks[t],C_GRAY);
-        }
-        for(unsigned g=0;g<4;g++){
-            unsigned source=gateway_source_order[g];
-            const char *name=gateway_sources[source];
-            int x=(43+54*g)-text_w(&FONT_T,name)/2;
-            cv_text(x,224-(int)band,&FONT_T,name,C_GRAY);
-        }
-        cv_blit(0,band);
-    }
-    for(unsigned g=0;g<4;g++){
-        unsigned pair=g==0?0:g==1?4:g==2?6:2;
-        int muted=0; /* HOME retains normal meter colors, including MASTER. */
-        unsigned x=26+54*g,y=44,h=165;
-        unsigned segment_step=5,segment_base=160;
-        unsigned peak_span=159,peak_base=164;
-        for(unsigned ch=0;ch<2;ch++){
-            unsigned index=pair+ch;const gateway_meter_t *m=&gateway_meter[index];
-            uint32_t key=(m->level*32u/600u) | (m->held?peak_base-m->held*peak_span/600u:0u)<<6 |
-                (m->clip_ms!=0)<<14 | (uint32_t)muted<<15;
-            if(!force && key==gateway_meter_drawn[index])continue;
-            cv_begin(16,h,C_BLACK);
-            cv_rect(0,0,16,2,muted?RGB(45,45,45):m->clip_ms?RGB(255,48,48):RGB(45,18,18));
-            for(unsigned segment=0;segment<32u;segment++){
-                unsigned level=((segment+1)*600u+31u)/32u;
-                cv_rect(0,segment_base-segment*segment_step,16,segment_step-1,
-                    m->level>=level?(muted?RGB(90,90,90):gateway_meter_color(level)):muted?RGB(20,20,20):RGB(21,26,26));
-            }
-            if(m->held)cv_rect(0,peak_base-m->held*peak_span/600u,16,1,muted?RGB(120,120,120):C_WHITE);
-            cv_blit(x+18*ch,y);gateway_meter_drawn[index]=key;
-        }
-        uint32_t peak=gateway_meter[pair].peak>gateway_meter[pair+1].peak?gateway_meter[pair].peak:gateway_meter[pair+1].peak;
-        uint32_t key=peak|(uint32_t)muted<<16;
-        if(force || key!=gateway_peak_drawn[g]){
-            char label[8];gateway_peak_label(label,peak);cv_begin(34,16,C_BLACK);
-            cv_text((34-text_w(&FONT_T,label))/2,4,&FONT_T,label,muted?RGB(90,90,90):C_WHITE);
-            cv_blit(x,24);gateway_peak_drawn[g]=key;
-        }
     }
 }
 
@@ -1323,7 +1346,8 @@ void app_frame(void)
         else ann_say(gateway_sources[gateway_monitor], gateway_has_wave() ?
                 "MONITOR. STEREO WAVEFORM. KNOB ONE ZOOM. SELECT CHANGES SOURCE." :
                 gateway_has_vectorscope() ? "VECTORSCOPE. SELECT CHANGES SOURCE." :
-                gateway_has_spectrum() ? "SPECTRUM. SELECT CHANGES SOURCE. KNOB ONE MIN. TWO MAX. THREE DECAY." : "USB IN. BT IN. USB OUT. MASTER METERS.", ANN_NOW);
+                gateway_has_spectrum() ? "SPECTRUM. SELECT CHANGES SOURCE. KNOB ONE MIN. TWO MAX. THREE DECAY." :
+                ". STEREO METER. PEAK AND RMS. SELECT CHANGES SOURCE.", ANN_NOW);
     }
     ann_tick(now);
     if (gateway_shot_frozen || gateway_screen != GATEWAY_MAIN || gateway_page_redraw) {
@@ -1334,23 +1358,17 @@ void app_frame(void)
         gateway_cpu_ms = now;
         gateway_draw_cpu();
     }
-    if (gateway_has_meters() && (dt >= GATEWAY_METER_INTERVAL || gateway_meter_chrome_redraw)) {
+    if (dt >= GATEWAY_METER_INTERVAL || gateway_meter_chrome_redraw) {
         if (dt >= GATEWAY_METER_INTERVAL) {
             uint32_t peak[2], ch;
             gateway_meter_ms = now;
             if (dt > 60000u) dt = 60000u;
-            if(!gateway_wide_meters() && gateway_monitor==PLAT_MONITOR_BT)plat_bt_input_peaks(peak);
-            else if(!gateway_wide_meters() && gateway_monitor==PLAT_MONITOR_MASTER)plat_master_peaks(peak);
-            else if(!gateway_wide_meters() && gateway_monitor==PLAT_MONITOR_OUT)gateway_out_peaks(peak);
+            if(gateway_monitor==PLAT_MONITOR_BT)plat_bt_input_peaks(peak);
+            else if(gateway_monitor==PLAT_MONITOR_MASTER)plat_master_peaks(peak);
+            else if(gateway_monitor==PLAT_MONITOR_OUT)gateway_out_peaks(peak);
             else plat_usb_input_peaks(peak);
             for (ch = 0; ch < 2u; ch++) gateway_meter_step(&gateway_meter[ch], peak[ch], dt);
-            if(gateway_wide_meters()) {
-                plat_master_peaks(peak);
-                for(ch=0;ch<2;ch++)gateway_meter_step(&gateway_meter[2u+ch],peak[ch],dt);
-                plat_bt_input_peaks(peak);
-                for(ch=0;ch<2;ch++)gateway_meter_step(&gateway_meter[4u+ch],peak[ch],dt);
-                gateway_out_peaks(peak);for(ch=0;ch<2;ch++)gateway_meter_step(&gateway_meter[6u+ch],peak[ch],dt);
-            }
+            if(gateway_wide_meters())gateway_rms_step(dt);
         }
         gateway_draw_meter(gateway_meter_chrome_redraw);
         gateway_meter_chrome_redraw = 0;

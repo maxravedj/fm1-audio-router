@@ -142,9 +142,9 @@ static void pixels(void){
     gateway_mixer_draw(0);
     for(unsigned g=0;g<4;g++)assert(fb[208*240+20+55*g]==swap16(RGB(20,20,20)));
     setup(3,15,5);gateway_screen=GATEWAY_MAIN;gateway_mode=GATEWAY_MODE_METERS;gateway_view_changed();
-    for(unsigned i=0;i<8;i++)gateway_meter[i]=(gateway_meter_t){600,600,750,0,0,0};
+    for(unsigned i=0;i<2;i++)gateway_meter[i]=(gateway_meter_t){600,600,750,0,0,0};
     gateway_draw_meter(1);
-    for(unsigned g=0;g<4;g++)assert(fb[204*240+26+54*g]==swap16(gateway_meter_color(19)));
+    for(unsigned ch=0;ch<2;ch++)assert(fb[227*240+37+22*ch]==swap16(gateway_meter_color(18)));
     puts("PASS: all Mixer mute/solo gray/active meter pixels, red/yellow outline/fill switches, HOME meter colors unaffected by mixer-only gray styling");
 }
 int main(void){

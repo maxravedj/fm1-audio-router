@@ -72,7 +72,8 @@ static void audio(void){
         }
     }
     /* HOME's OUT tap still represents the real gated send. */
-    gateway_screen=GATEWAY_MAIN;gateway_mode=GATEWAY_MODE_METERS;gateway_view_changed();assert(!gateway_mix_meter_enabled && gateway_out_visible);
+    gateway_screen=GATEWAY_MAIN;gateway_mode=GATEWAY_MODE_METERS;gateway_monitor=PLAT_MONITOR_OUT;
+    gateway_view_changed();assert(!gateway_mix_meter_enabled && gateway_out_visible);
     usb_rec_f=tmpfile();assert(usb_rec_f);usb_play_at=0;sim_render(out);fclose(usb_rec_f);usb_rec_f=0;
     uint32_t send[2];gateway_out_peaks(send);assert(!send[0] && !send[1]);
     for(unsigned i=0;i<3;i++)assert(!gateway_mix_peak[i][0] && !gateway_mix_peak[i][1]);
@@ -83,7 +84,7 @@ static uint16_t screen[240*240];
 static void play_redraw(void){
     gateway_muted=gateway_mix_mutes=gateway_mix_solos=0;gateway_mixer_init();
     gateway_screen=GATEWAY_MAIN;gateway_mode=GATEWAY_MODE_METERS;gateway_view_changed();app_loop();
-    for(unsigned i=0;i<8;i++)gateway_meter[i]=(gateway_meter_t){480,480,750,0,0,0};
+    for(unsigned i=0;i<2;i++)gateway_meter[i]=(gateway_meter_t){480,480,750,0,0,0};
     gateway_draw_meter(1);gateway_meter_chrome_redraw=0;gateway_meter_ms=gateway_cpu_ms=now_ms;
     memcpy(screen,fb,sizeof screen);uint32_t changes=lcd_changes,draws=blits;
     for(unsigned k=0;k<2;k++){
