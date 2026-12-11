@@ -1,1 +1,1 @@
-- Steadier MASTER fader and gain readout in the mixer, with the same knob response for audio.
+- Redesigned Meters visualizer with selectable sources, stereo peak and 300 ms RMS bars, large readouts, and clip indicators.
