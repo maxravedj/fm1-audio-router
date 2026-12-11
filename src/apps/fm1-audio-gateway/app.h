@@ -80,6 +80,7 @@ void app_bt_aac_prepare(void);
 void app_bt_ldac_prepare(void);
 
 #define APP_AUDIO_MONITOR
+#define APP_MONITOR_RMS
 
 /* App renders silence; source trims and mute/solo gates precede the USB+BT
  * bus and MASTER FX. Raw recording/visualizer taps stay before these gates. */

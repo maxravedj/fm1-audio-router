@@ -57,7 +57,7 @@ static void gateway_fx_curves(const fx_params_t *p,uint8_t curves[6][FX_GRAPH_W]
         for(unsigned i=0;i<FX_BANDS;i++){
             float power=1;
             for(unsigned j=0;j<counts[i];j++)power*=gateway_fx_power(&shapes[i][j],warped);
-            float db=power>1e-12f?3.010299956f*fm_log2f(power):-120.0f;
+            float db=power>1e-12f?gateway_power_db(power):-120.0f;
             curves[i][x]=gateway_fx_y(db);
             if(p->band[i].on)total+=db;
         }

@@ -23,8 +23,11 @@ it includes UI/LCD waits, rather than instruction utilization alone.
 
 ## Home visualizers
 
-The meter page shows USB IN, BT IN, USB OUT and MASTER; SELECT does nothing.
-On waveform/spectrum/vectorscope pages, SELECT cycles those sources in that order.
+On all Home pages, SELECT cycles USB IN, BT IN, USB OUT and MASTER.
+The meter page shows the peak pair inside the green left and right RMS bars.
+Red marks above the peak bars indicate clipping and hold for one second.
+The right side shows the higher held channel peak and combined stereo RMS in
+dBFS. RMS averages signal power over a rolling 300 ms window.
 All three graph views have a horizontal selected-source stereo meter, held peak
 and source footer.
 Meter graphics cover -60 to 0 dBFS. Numeric held peaks keep their one-decimal

@@ -1,11 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Input sample-peak display. dB conversion and ballistics run on the main thread. */
+#include "fastmath.h"
+
 typedef struct {
-    uint32_t level, held, hold_ms, clip_ms, release_rem, peak_rem;
-    uint32_t peak; /* Numeric hold: tenths above -150 dBFS; 0 = silence. */
+    uint16_t level, held, hold_ms, clip_ms, release_rem, peak_rem;
+    uint16_t peak; /* Numeric hold: tenths above -150 dBFS; 0 = silence. */
 } gateway_meter_t;
 #define GATEWAY_PEAK_RANGE 1500u
 #define GATEWAY_PEAK_OFFSET (GATEWAY_PEAK_RANGE-600u)
+
+/* Share the log approximation in SRAM across the RMS, spectrum and EQ views. */
+static __attribute__((noinline)) float gateway_power_db(float power)
+{
+    return 3.0102999566f * fm_log2f(power);
+}
 
 /* 24-bit magnitudes at -60..0 dBFS, one dB per entry: round(2^23 * 10^(dB/20)). */
 static const uint32_t gateway_db_threshold[61] = {

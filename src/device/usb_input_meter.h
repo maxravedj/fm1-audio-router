@@ -10,6 +10,48 @@ static volatile uint32_t usb_input_peak[2];
 static volatile uint8_t audio_monitor_source;
 static volatile uint32_t bt_input_peak[2];
 #endif
+#ifdef APP_MONITOR_RMS
+static volatile uint8_t audio_rms_source = 255u;
+static volatile float audio_rms_energy[2];
+static volatile uint32_t audio_rms_frames;
+
+/* Each tap runs on CPU0. The selector admits only one writer at a time,
+ * and the foreground snapshots the pair with IRQs masked. */
+static __attribute__((noinline)) void audio_rms_sample(int32_t left, int32_t right)
+{
+    float l = (float)left, r = (float)right;
+    audio_rms_energy[0] += l * l;
+    audio_rms_energy[1] += r * r;
+    audio_rms_frames++;
+}
+
+void plat_audio_monitor_rms_enable(int enabled)
+{
+    uint32_t lock = plat_lock();
+    audio_rms_source = enabled ? audio_monitor_source : 255u;
+    audio_rms_energy[0] = audio_rms_energy[1] = 0;
+    audio_rms_frames = 0;
+    plat_unlock(lock);
+}
+
+void plat_audio_monitor_mean_square(float lr[2], uint32_t minimum_frames)
+{
+    uint32_t lock = plat_lock(), frames = audio_rms_frames;
+    float left = audio_rms_energy[0], right = audio_rms_energy[1];
+    audio_rms_energy[0] = audio_rms_energy[1] = 0;
+    audio_rms_frames = 0;
+    plat_unlock(lock);
+    if (frames < minimum_frames) frames = minimum_frames;
+    float scale = frames ? (1.0f / (8388608.0f * 8388608.0f)) / (float)frames : 0.0f;
+    lr[0] = left * scale;
+    lr[1] = right * scale;
+}
+
+static __attribute__((noinline)) void audio_rms_block(const int32_t *lr, uint32_t n)
+{
+    if (lr) for (uint32_t i = 0; i < n; i++) audio_rms_sample(lr[2u*i], lr[2u*i+1u]);
+}
+#endif
 static volatile uint8_t usb_input_meter_enabled = 1;
 #ifdef APP_USB_INPUT_WAVEFORM
 #include "usb_input_waveform.h"
@@ -99,6 +141,9 @@ static void usb_input_meter_packet(const void *pcm, uint32_t n, uint32_t alt)
             y = (int16_t)(p[2] | (uint32_t)p[3] << 8) * 256;
             p += 4;
         }
+#ifdef APP_MONITOR_RMS
+        if (audio_rms_source == PLAT_MONITOR_USB) audio_rms_sample(x, y);
+#endif
 #ifdef APP_USB_INPUT_WAVEFORM
         if (wave) usb_input_wave_push(x, y);
 #endif
@@ -118,6 +163,9 @@ static void usb_input_meter_packet(const void *pcm, uint32_t n, uint32_t alt)
 /* The host already holds decoded 24-bit words. */
 static void usb_input_meter_samples(const int32_t *lr, uint32_t n)
 {
+#ifdef APP_MONITOR_RMS
+    if (audio_rms_source == PLAT_MONITOR_USB) audio_rms_block(lr, n);
+#endif
     uint32_t i, l = 0, r = 0, peaks = usb_input_meter_enabled, wave = 0, spectrum = 0;
 #ifdef APP_USB_INPUT_WAVEFORM
     wave = usb_input_wave_enabled;
@@ -185,6 +233,9 @@ void plat_audio_monitor_bt_begin(void)
 }
 void plat_audio_monitor_bt_sample(int32_t l,int32_t r)
 {
+#ifdef APP_MONITOR_RMS
+    if (audio_rms_source == PLAT_MONITOR_BT) audio_rms_sample(l, r);
+#endif
     if(usb_input_meter_enabled){uint32_t a=usb_input_abs(l),b=usb_input_abs(r);
         if(a>8388608u)a=8388608u;
         if(b>8388608u)b=8388608u;
@@ -201,6 +252,9 @@ void plat_audio_monitor_bt_sample(int32_t l,int32_t r)
 }
 void plat_audio_monitor_out_samples(const int32_t *lr,uint32_t n)
 {
+#ifdef APP_MONITOR_RMS
+    if (audio_rms_source == PLAT_MONITOR_OUT) audio_rms_block(lr, n);
+#endif
     if(audio_monitor_source!=PLAT_MONITOR_OUT || (!usb_input_wave_enabled && !usb_spectrum_enabled))return;
     plat_profile_span_t timing=plat_profile_begin();
     if(usb_input_wave_enabled)usb_input_wave_packet_begin();
@@ -214,6 +268,9 @@ void plat_audio_monitor_out_samples(const int32_t *lr,uint32_t n)
 }
 static void audio_monitor_master_samples(const int32_t *lr,uint32_t n)
 {
+#ifdef APP_MONITOR_RMS
+    if (audio_rms_source == PLAT_MONITOR_MASTER) audio_rms_block(lr, n);
+#endif
     if(audio_monitor_source!=PLAT_MONITOR_MASTER || (!usb_input_wave_enabled && !usb_spectrum_enabled))return;
     plat_profile_span_t timing=plat_profile_begin();
     if(usb_input_wave_enabled)usb_input_wave_packet_begin();

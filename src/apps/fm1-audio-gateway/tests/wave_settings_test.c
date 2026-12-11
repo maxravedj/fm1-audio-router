@@ -114,7 +114,7 @@ static void cycles(void)
         unsigned free=plat_work_available(),source=0,index=0;
         const unsigned order[]={PLAT_MONITOR_USB,PLAT_MONITOR_BT,PLAT_MONITOR_OUT,PLAT_MONITOR_MASTER};
         for(unsigned i=0;i<sizeof turns/sizeof *turns;i++){
-            if(!gateway_wide_meters()){index=(index+turns[i]%4+4)%4;source=order[index];}turn(EN_SELECT,turns[i]);
+            index=(index+turns[i]%4+4)%4;source=order[index];turn(EN_SELECT,turns[i]);
             assert(gateway_monitor==source && plat_work_available()==free);
             if(aac || mode==GATEWAY_MODE_METERS)assert(!gateway_display_block && !usb_input_wave_enabled && !usb_spectrum_enabled);
         }

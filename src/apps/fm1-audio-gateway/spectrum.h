@@ -176,7 +176,7 @@ static void gateway_spectrum_analyze(void)
         /* Hann energy normalization: full-scale sine = 0 dB; take the louder
          * channel per band. Floor -150 dB; no log of zero/denormal values. */
         power = fm_maxf(left, right) * (32.0f / (3.0f * 4096.0f * 4096.0f));
-        db = power > 1.0e-15f ? 3.0102999566f * fm_log2f(power) : -150.0f;
+        db = power > 1.0e-15f ? gateway_power_db(power) : -150.0f;
         db = fm_clampf(db, -150.0f, 0.0f);
         gateway_spectrum_target[b] = (int32_t)(db * 1000.0f - 0.5f);
     }

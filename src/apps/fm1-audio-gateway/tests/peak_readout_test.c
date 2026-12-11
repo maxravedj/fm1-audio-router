@@ -4,6 +4,85 @@
 #undef main
 #include <assert.h>
 static uint16_t previous[240*58];
+static void meter_frame(unsigned ms)
+{
+    now_ms+=ms;app_loop();app_frame();
+}
+static void detail_readouts(void)
+{
+    gateway_mode=GATEWAY_MODE_METERS;
+    gateway_monitor=PLAT_MONITOR_USB;
+    gateway_view_changed();app_loop();app_frame();
+    /* A half-scale signal on one channel is -6.0 dBFS peak and -9.0
+     * dBFS stereo RMS. Full-scale anti-phase PCM must not cancel. */
+    const uint8_t usb[]={0,64,0,0};
+    for(unsigned interval=0;interval<6;interval++){
+        for(unsigned i=0;i<2205;i++)usb_input_meter_packet(usb,1,1);
+        plat_audio_monitor_bt_sample(-8388608,8388607);
+        meter_frame(50);
+        if(!interval)assert(gateway_rms_level==1332); /* 50 ms of signal in 300 ms */
+    }
+    assert(abs((int)gateway_peak_drawn[0]-1440)<=1 && gateway_peak_drawn[1]==1410);
+    assert(gateway_rms_bars[0]==540 && !gateway_rms_bars[1]);
+    assert(!gateway_meter[1].level && !usb_input_wave_enabled && !usb_spectrum_enabled);
+    assert(fb[227*240+22]==swap16(RGB(32,148,55)));
+    assert(fb[227*240+81]==swap16(RGB(20,20,20)));
+
+    enc_acc[EN_SELECT]=1;app_input_only();app_loop();app_frame();
+    assert(gateway_monitor==PLAT_MONITOR_BT && !gateway_rms_level && !gateway_meter[0].peak);
+    for(unsigned interval=0;interval<6;interval++){
+        for(unsigned i=0;i<2205;i++)plat_audio_monitor_bt_sample(-8388608,8388607);
+        usb_input_meter_packet(usb,1,1);
+        meter_frame(50);
+    }
+    assert(gateway_peak_drawn[0]==1500 && gateway_peak_drawn[1]==1500);
+    assert(fb[31*240+37]==swap16(RGB(255,48,48)) && fb[31*240+59]==swap16(RGB(255,48,48)));
+    assert(!fb[31*240+23] && !fb[31*240+81] && !fb[34*240+37]);
+    for(unsigned i=0;i<5;i++)meter_frame(48);
+    assert(gateway_rms_level==1430); /* 60 ms remains, including part of oldest bucket. */
+    meter_frame(60);assert(!gateway_rms_level && gateway_meter[0].clip_ms);
+    meter_frame(700);assert(!fb[31*240+37] && !fb[31*240+59]);
+
+    enc_acc[EN_SELECT]=1;app_input_only();app_loop();app_frame();
+    assert(gateway_monitor==PLAT_MONITOR_OUT);
+    int32_t *record=gateway_usb_out_alloc(GATEWAY_USB_LOOP);assert(record);
+    gateway_usb_out_apply(record,GATEWAY_USB_LOOP);
+    int32_t lr[2*APP_BLOCK];
+    for(unsigned i=0;i<APP_BLOCK;i++){lr[2*i]=2097152;lr[2*i+1]=-2097152;}
+    for(unsigned interval=0;interval<6;interval++){
+        for(unsigned remain=2205;remain;){
+            unsigned n=remain>APP_BLOCK?APP_BLOCK:remain;
+            app_usb_out_begin(n,1);app_usb_out_usb(lr,n,0);app_usb_out_end(n);
+            remain-=n;
+        }
+        meter_frame(50);
+    }
+    assert(abs((int)gateway_peak_drawn[0]-1380)<=1 && gateway_peak_drawn[1]==1380);
+    for(unsigned y=30;y<228;y++){
+        assert(!memcmp(fb+y*240+22,fb+y*240+81,12*sizeof(uint16_t)));
+        assert(!memcmp(fb+y*240+37,fb+y*240+59,19*sizeof(uint16_t)));
+    }
+    uint32_t held=gateway_peak_drawn[0];
+    meter_frame(300);
+    assert(gateway_peak_drawn[0]==held && !gateway_peak_drawn[1]);
+    gateway_usb_out_apply(0,0);
+
+    enc_acc[EN_SELECT]=1;app_input_only();app_loop();app_frame();
+    assert(gateway_monitor==PLAT_MONITOR_MASTER);
+    /* A half-duty signal yields a further 3 dB drop with missing frames as silence. */
+    for(unsigned interval=0;interval<6;interval++){
+        for(unsigned remain=1102;remain;){
+            unsigned n=remain>APP_BLOCK?APP_BLOCK:remain;
+            master_meter_samples(lr,n);remain-=n;
+        }
+        meter_frame(50);
+    }
+    assert(abs((int)gateway_peak_drawn[0]-1380)<=1 && gateway_peak_drawn[1]==1349);
+    gateway_mode=GATEWAY_MODE_FULL;gateway_view_changed();
+    float power[2];master_meter_samples(lr,1);plat_audio_monitor_mean_square(power,0);
+    assert(!power[0] && !power[1]);
+    puts("PASS: Mode 1 rolling 300-ms stereo RMS from all four PCM taps, partial intervals, silence, selector and peak-only clip indicators");
+}
 static void label(uint32_t amplitude,const char *expected)
 {
     gateway_meter_t m={0};char text[8];gateway_meter_step(&m,amplitude,48);
@@ -37,18 +116,17 @@ static void ldac_stream_peaks(void)
     assert(gateway_meter[1].peak>0 && gateway_meter[1].peak<715);
     for(unsigned i=0;i<35;i++){now_ms+=200;app_loop();app_frame();}
     assert(!gateway_meter[0].peak && !gateway_meter[1].peak);
-    /* When memory really changes the layout, remap by source rather than
-     * treating the wide page's first (USB) pair as the selected signal. */
-    const unsigned pairs[]={0,4,2,6}; /* platform source order */
+    /* A fallback still displays the selected source's existing stereo pair. */
     for(unsigned source=0;source<4;source++){
         gateway_monitor=source;btr_host_ldac_ready=0;gateway_view_changed();app_loop();
         assert(gateway_wide_meters());
-        for(unsigned i=0;i<8;i++)gateway_meter_step(&gateway_meter[i],10*(i+1),48);
-        unsigned pair=pairs[source];gateway_meter_t selected[2]={gateway_meter[pair],gateway_meter[pair+1]};
+        gateway_meter_step(&gateway_meter[0],1000,48);
+        gateway_meter_step(&gateway_meter[1],100,48);
+        gateway_meter_t selected[2]={gateway_meter[0],gateway_meter[1]};
         btr_host_ldac_ready=1;app_loop();assert(gateway_has_wave());
         assert(!memcmp(selected,gateway_meter,sizeof selected));
         btr_host_ldac_ready=0;app_loop();assert(gateway_wide_meters());
-        assert(!memcmp(selected,gateway_meter+pair,sizeof selected));
+        assert(!memcmp(selected,gateway_meter,sizeof selected));
     }
     btr_host_ldac_ready=1;
     btr_host_connected=0;app_loop();app_frame();
@@ -79,7 +157,7 @@ int main(void)
         gateway_meter_step(&gateway_meter[0],1,48);gateway_meter_step(&gateway_meter[1],100,48);
         gateway_draw_meter(1);assert(gateway_peak_drawn[0]==515);
         memcpy(previous,fb+182*240,sizeof previous);
-        uint32_t key[2]={gateway_meter_drawn[0],gateway_meter_drawn[1]};
+        uint16_t key[2]={gateway_meter_drawn[0],gateway_meter_drawn[1]};
         unsigned start=blits;
         gateway_meter_step(&gateway_meter[0],1000,48);gateway_draw_meter(0);
         assert(gateway_peak_drawn[0]==715 && !memcmp(key,gateway_meter_drawn,sizeof key));
@@ -97,6 +175,8 @@ int main(void)
     gateway_screenshot_painting=0;gateway_screen=GATEWAY_FX;gateway_fx_limiter=1;gateway_view_changed();
     gateway_fx.output_peak[0]=10;gateway_fx_status();assert(gateway_fx_status_drawn[1]==315);
     ldac_stream_peaks();
+    gateway_screen=GATEWAY_MAIN;
+    detail_readouts();
     assert(!cv_cuts && !cpu_work_depth);
     puts("PASS: numeric peaks below -60 through a 24-bit LSB, accurate/monotonic dB conversion, unchanged bars, hold/decay/silence and live cache updates on both visualizers/all sources, Home-1, Mixer and limiter");
 }
