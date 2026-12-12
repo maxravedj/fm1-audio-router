@@ -60,6 +60,35 @@ static void streaming_and_isolation(void)
     assert(x.gain>.9999f && !x.detector.lm.captured);
     puts("PASS: LM arbitrary block partitions identical across byte/32-bit timestamp wraps; independent routes, automatic release independent of saved release, long-tail silence recovery");
 }
+static void attack_progress(void)
+{
+    /* Nearly equal peaks in this Q23 tone can leave a borrowed attack step
+     * too small to advance the inverse gain. Check the actual delayed audio. */
+    fx_params_t p;fx_bank_t b;fx_engine_t e;setup(&p,&b,&e);
+    p.input=230;p.ceiling=-10; /* -24 dB threshold */
+    assert(fx_build(&p,&b));b.dynamics=FX_DYNAMICS_LM;fx_init(&e,&b);
+    const double level=pow(10.,-1./20.);
+    for(unsigned i=0;i<44100;i++){
+        float tone=(float)(level*sin(6.283185307179586*991*i/44100.));
+        int32_t pcm[2]={(int32_t)(8388608*tone),0};
+        fx_process(&e,pcm,1,4096);
+    }
+    assert(e.gain<.08f);
+    for(unsigned i=0;i<5*44100;i++){
+        int32_t pcm[2]={0,0};fx_process(&e,pcm,1,4096);
+    }
+    assert(!e.detector.lm.ramping && e.gain>.9999f);
+    for(unsigned i=0;i<=LM_LOOK;i++){
+        int32_t pcm[2]={65536,0};fx_process(&e,pcm,1,4096);
+        if(i==LM_LOOK)assert(fabsf(pcm[0]-65536*b.input)<100);
+    }
+    /* Exercise the rounding boundary independently of host tone generation. */
+    lm_state_t s;lm_reset(&s);
+    s.inverse=14.0f;s.target=14.000003f;s.slope=0.0000004f;s.ramping=1;
+    lm_gain(&s,0,0);
+    assert(!s.ramping && s.inverse==s.target);
+    puts("PASS: LM finishes sub-precision attack steps and recovers after a 991 Hz tone");
+}
 static void release_oracle(void)
 {
     lm_state_t s;lm_reset(&s);s.captured=10;s.long_env=8;
@@ -213,4 +242,4 @@ static void preset_reset(void)
     }
     puts("PASS: pending LM reset survives coalescing, clears real long-release history exactly at 5-ms silence, 5-ms recovery, warm EQ/delay and bypass without a dip");
 }
-int main(void){setbuf(stdout,NULL);latency_and_ceiling();streaming_and_isolation();release_oracle();mode_switches();input_history();changing_levels();background_holds();preset_reset();}
+int main(void){setbuf(stdout,NULL);latency_and_ceiling();streaming_and_isolation();attack_progress();release_oracle();mode_switches();input_history();changing_levels();background_holds();preset_reset();}

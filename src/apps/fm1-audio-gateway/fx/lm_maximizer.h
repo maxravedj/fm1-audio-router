@@ -123,7 +123,10 @@ static float lm_gain(lm_state_t *s,float raw,float upcoming)
     if(s->ramping || upcoming>=s->inverse-0.000001f)s->quiet=0;
     else if(s->quiet<LM_HOLD+1u)s->quiet++;
     if(s->ramping){
-        s->inverse=fm_minf(s->target,s->inverse+s->slope);
+        /* Finish a step that rounds back to the same float. Otherwise the
+         * attack keeps resetting quiet and release can never begin. */
+        float next=s->inverse+s->slope;
+        s->inverse=next>s->inverse?fm_minf(s->target,next):s->target;
         if(s->inverse>=s->target-0.000001f){s->ramping=0;if(s->borrowed)s->slew=s->slope*0.748331f;}
     }else if(upcoming<s->inverse && s->inverse>1.0f){
         unsigned hold=upcoming>=s->hold_peak*0.015625f?2u*(LM_LOOK+1u):
