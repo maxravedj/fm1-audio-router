@@ -63,15 +63,21 @@ parameter changes and steady playback. MASTER follows this stage.
 
 Release combines a fast inverse-gain recovery with two history paths:
 
+- The fast path uses the actual lookahead peak, including audio below
+  threshold. After an isolated transient, quiet, intermediate and louder
+  backgrounds select holds of approximately 125, 25 and 2.5 ms respectively.
 - A non-extending, approximately 2.05-ms peak-admission bucket feeds two
-  charging poles. Continuous bursts build a medium tail; separated bursts
-  leak their charge instead of accumulating forever.
+  charging poles. Only charge reaching an envelope renews its hold. A
+  quieter passage can still need limiting while the previous reduction
+  releases. The medium envelope follows recent peaks on a 55-sample clock.
+  Brief gaps between strong hits slow its recovery.
 - A sufficiently charged sequence can capture a longer recovery state.
   It progresses through early, middle and late decay on a lookahead-sized
   clock. A larger new transient can start charging without erasing an already
   captured tail.
-- Quiet rising input can hold the visible gain, pause hidden recovery, or
-  both. Middle-stage age advances independently of such a pause.
+- A new input after about 75 ms of continuous quiet can hold the applied
+  gain, pause hidden recovery, or both. Individual zero crossings cannot
+  accumulate toward that interval. Middle-stage age advances during a pause.
 
 The 1.25-ms lookahead, separated release timescales, input-relative hold
 classes and multi-stage recovery are supported by the reference measurements.
@@ -97,7 +103,9 @@ telemetry does not count that switching envelope as limiting.
 Host tests cover all 241 integer ceilings with driven/headroom input, linked
 stereo, lookahead deadlines, block-size invariance, timestamp wrap, independent
 routes, automatic-release independence from the saved manual value, recovery
-recurrences and silent mode transitions. Knob-driven audio tests cover output
+recurrences, background-dependent holds and silent mode transitions. Level
+steps and gated tones check both audio gain and reduction telemetry.
+Knob-driven audio tests cover output
 scaling at fixed threshold and identical source-only USB FX processing.
 UI tests cover threshold bounds, legacy preset clamping, draft/discard/failure/
 save/boot behavior, presets, both USB FX routes and settings migrations. Linked
