@@ -102,7 +102,7 @@ static void input_history(void)
     for(unsigned i=0;i<28677;i++)lm_gain(&seed,10,10);
     assert(seed.armed && seed.captured==10 && seed.long_env>9.99f);
     for(unsigned i=0;i<11030;i++)lm_gain(&seed,0,1);
-    assert(seed.captured && !seed.long_hold && seed.long_env<9 && seed.low_age>=3*LM_LOOK);
+    assert(seed.captured && !seed.long_hold && seed.long_env<9 && seed.low_age>=LM_PAUSE);
     lm_state_t control=seed,ignored=seed,visible=seed,paused=seed;
     lm_gain(&control,0,1);lm_gain(&ignored,.009f*seed.history_peak,1);
     lm_gain(&visible,.012f*seed.history_peak,1);lm_gain(&paused,.018f*seed.history_peak,1);
@@ -118,6 +118,59 @@ static void input_history(void)
     for(unsigned i=0;i<7000;i++){lm_gain(&control,0,1);lm_gain(&visible,0,1);lm_gain(&paused,0,1);}
     assert(fabsf(visible.inverse-control.inverse)<.001f && paused.inverse>control.inverse+.1f);
     puts("PASS: sustained input causally arms/captures the long tail; subthreshold input separates ignored, visible-only hold and hidden pause, then visible hold rejoins recovery");
+}
+static void changing_levels(void)
+{
+    /* A loud passage followed by a quieter one must release even when
+     * every cycle of the new signal still crosses the threshold. Compare
+     * audio gain and the same interval minimum that feeds the GR marker. */
+    fx_params_t p;fx_bank_t b;fx_engine_t e;setup(&p,&b,&e);
+    p.input=170;p.ceiling=-10; /* -18 dB threshold */
+    assert(fx_build(&p,&b));b.dynamics=FX_DYNAMICS_LM;
+    for(unsigned mode=0;mode<3;mode++){
+        fx_init(&e,&b);e.meter_enabled=1;
+        const double tone=6.283185307179586*997.0/44100.0;
+        for(unsigned section=0;section<5;section++){
+            static const int levels[]={-1,-13,-21,-1,-21};
+            const double level=pow(10.,levels[section]/20.);
+            unsigned frames=section==0 || section==3?26460:132300;
+            for(unsigned i=0;i<frames;i++){
+                double signal=mode==0?1:sin(i*tone);
+                if(mode==2 && section==4 && i%882>=441)signal=0;
+                int32_t pcm[2]={(int32_t)(8388608*level*signal),1000};
+                if(i==frames-2048)e.meter_reduction=65536;
+                fx_process(&e,pcm,1,4096);
+                if(section==1 && i==22050)assert(e.gain>.22f && e.gain<.42f);
+                if(i==frames-1){
+                    double reduction=fmax(0,levels[section]+18);
+                    assert(fabs(-20*log10(e.gain)-reduction)<.2);
+                    assert(fabs(-20*log10(e.meter_reduction/65536.)-reduction)<.2);
+                    assert(abs(pcm[1]-(int)(1000*pow(10.,(17-reduction)/20.)))<100);
+                }
+            }
+        }
+    }
+    puts("PASS: LM releases during above-threshold steps, zero crossings and gated quiet audio; reattack, linked probe and GR telemetry follow each new level");
+}
+static void background_holds(void)
+{
+    /* A clamped window would select the shortest hold even in silence. */
+    static const int background[]={-54,-38,-30};
+    static const unsigned expected[]={LM_HOLD,20*(LM_LOOK+1),2*(LM_LOOK+1)};
+    fx_params_t p;fx_bank_t b;fx_engine_t e;setup(&p,&b,&e);
+    p.ceiling=-10;p.input=110;assert(fx_build(&p,&b));b.dynamics=FX_DYNAMICS_LM;
+    for(unsigned j=0;j<3;j++){
+        fx_init(&e,&b);
+        int32_t quiet=(int32_t)(8388608*pow(10.,background[j]/20.));
+        float at_peak=0;unsigned first=0;
+        for(unsigned i=0;i<12000;i++){
+            int32_t pcm[2]={i?quiet:8292584,0};fx_process(&e,pcm,1,4096);
+            if(i==LM_LOOK)at_peak=e.gain;
+            if(i>LM_LOOK && !first && e.gain>at_peak+.0001f)first=i-LM_LOOK;
+        }
+        assert(at_peak<.26f && abs((int)first-(int)expected[j])<=3);
+    }
+    puts("PASS: LM post-impulse background selects 125, 25 and 2.5 ms holds through the actual lookahead deque");
 }
 static void preset_reset(void)
 {
@@ -160,4 +213,4 @@ static void preset_reset(void)
     }
     puts("PASS: pending LM reset survives coalescing, clears real long-release history exactly at 5-ms silence, 5-ms recovery, warm EQ/delay and bypass without a dip");
 }
-int main(void){setbuf(stdout,NULL);latency_and_ceiling();streaming_and_isolation();release_oracle();mode_switches();input_history();preset_reset();}
+int main(void){setbuf(stdout,NULL);latency_and_ceiling();streaming_and_isolation();release_oracle();mode_switches();input_history();changing_levels();background_holds();preset_reset();}

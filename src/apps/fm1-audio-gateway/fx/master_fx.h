@@ -234,7 +234,7 @@ static void fx_process(fx_engine_t *e,int32_t *pcm,uint32_t n,float master_gain)
         e->peaks[end]=peak;e->stamps[end]=e->time;e->count++;
         float ceiling=b->ceiling,window=e->peaks[e->head];
         float required=window>ceiling?ceiling/window:1.0f;
-        if(mode==FX_DYNAMICS_LM)e->gain=lm_gain(&e->detector.lm,peak/ceiling,fm_maxf(1,window/ceiling));
+        if(mode==FX_DYNAMICS_LM)e->gain=lm_gain(&e->detector.lm,peak/ceiling,window/ceiling);
         else {
         /* Existing exponential release, followed by a finite S-shaped attack.
          * Two 65-point box averages have a triangular, nonnegative kernel of
