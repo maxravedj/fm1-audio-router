@@ -27,6 +27,7 @@ old = OUT / "old.fwsc"
 run(sys.executable, SRC / "tools/fm1pkg_make.py", old_app, BUILD / "loader/ota.bin", old,
     "--sdk", os.environ.get("AC79_SDK", SRC.parent / "tools/AC79_SDK"))
 for name, source, flags, args in (
+    ("flash-id", "flash_id_test.c", ["-O2"], []),
     ("ota", "ota_test.c", ["-DEXPECT_BUNDLED_MBOOT=1"], [PKG, SRC / "tests/fixtures/m-bootloader/fm1-uboot-1.2.fwsc"]),
     ("loader", "ldr_test.c", [], [old, PKG]),
     ("loader-fast", "ldr_test.c", ["-DLDR_FAST_CHUNK=4096u", "-DOTA_FRAME_MAX=4200u"], [old, PKG]),
