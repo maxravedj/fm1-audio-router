@@ -1,3 +1,3 @@
-- Fixed LM-Maximizer holding too much gain reduction when loud passages give way to quieter audio.
+- Added support for newer FM-1 units with `0xB36014` flash so settings, FX presets and Bluetooth pairings persist across restarts.
 
-Verified with host tests and offline comparisons against LoudMax 1.47. On-device testing is pending.
+Verified in host tests. Testing on a physical `0xB36014` unit is pending.
