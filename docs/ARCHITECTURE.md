@@ -148,6 +148,14 @@ operation. A changing time alignment/level dip is not universally inaudible.
 
 ## Persistence and recovery
 
+At startup Audio Router enables persistent storage and reads the device UID
+for two 1 MiB SPI NOR parts, Puya P25Q80H (`0x856014`) and UCUN UC25HQ80
+(`0xB36014`). Unknown IDs leave storage disabled. Both use the same flash
+map, 4 KiB sector erase, 256-byte page program and 16-byte UID read.
+The [UC25HQ80 datasheet](https://www.ucuntech.com/uploads/20220324/d8602ea203b2303c2162d067ce715c4c.pdf)
+describes the commands in section 9. The SRAM runtime polls the busy bit
+while audio and panel interrupts continue.
+
 CRC-checked A/B objects retain panel calibration, application settings, saved
 FX presets and bond metadata. Settings payload schema is 23 (32 bytes); FX
 preset schema is 5 (522 bytes). These are storage format numbers, independent
@@ -173,8 +181,10 @@ Relevant physical flash offsets:
 | `0x04000..0x92FFF` | Ordinary firmware update region. |
 | `0xD8000..0xD9FFF` | FX A/B objects. |
 | `0xDA000..0xDBFFF` | Bluetooth address/bonds. |
+| `0xDC000..0xDDFFF` | Panel button and encoder mapping, including encoder direction. |
 | `0xE0000..0xE4FFF` | Updater staging/platform diagnostic allocation. |
-| `0xFC000..0xFEFFF` | Platform globals/settings allocation. |
+| `0xFC000..0xFDFFF` | Audio Router settings A/B objects. |
+| `0xFE000..0xFEFFF` | Reserved within the platform globals allocation. |
 
 Other platform-owned data remains reserved. Verify the actual BSP object map
 before changing any flash allocation. M-Flasher's optional data wipe includes

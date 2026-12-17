@@ -8,6 +8,7 @@ extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end
 extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
 extern uint8_t _app_xip_end[];
 #include "boot_lzma.h"
+#include "flash_id.h"
 
 /* --------------------------------------------------------------- audio --- */
 /* HALF_FRAMES (unity.c, from APP_BLOCK): the I2S half buffer, 256 frames = 5.8 ms at 44.1 kHz by default */
@@ -1416,7 +1417,7 @@ static void fm1_main(void)
                                                      * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
         fm1_clock_read(clock_boot);
         clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
-        flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;   /* the expected 1 MiB part, else RAM only */
+        flash_ok = fm1_flash_supported(FL_FAR(fl_jedec_ram)());   /* unknown part: RAM only */
 #if FM1B_WIFI || FM1B_BLE || defined(FELUCCA_USB_NAME_FN)
         if (flash_ok)
             FL_FAR(fl_uid_ram)(flash_uid);
